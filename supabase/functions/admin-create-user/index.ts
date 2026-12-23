@@ -1,0 +1,23 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+Deno.serve(async (req) => {
+  if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
+  const url = Deno.env.get('SUPABASE_URL')!;
+  const anon = Deno.env.get('SUPABASE_ANON_KEY')!;
+  const service = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+  const authHeader = req.headers.get('Authorization') || '';
+  const caller = createClient(url, anon, { global: { headers: { Authorization: authHeader } } });
+  const { data: { user }, error: authError } = await caller.auth.getUser();
+  if (authError || !user) return Response.json({ error: 'Unauthorized' }, { status: 401 });
+  const { data: profile } = await caller.from('profiles').select('role').eq('id', user.id).single();
+  if (profile?.role !== 'admin') return Response.json({ error: 'Only an administrator can create accounts.' }, { status: 403 });
+  const body = await req.json();
+  const email = String(body.email || '').trim().toLowerCase();
+  const password = String(body.password || '');
+  const full_name = String(body.full_name || '').trim();
+  const role = String(body.role || 'staff');
+  if (!email || password.length < 8 || !full_name || !['staff','manager','admin'].includes(role)) return Response.json({ error: 'Provide a name, valid email, role and password of at least 8 characters.' }, { status: 400 });
+  const admin = createClient(url, service);
+  const { data, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { full_name, role } });
+  if (error) return Response.json({ error: error.message }, { status: 400 });
+  return Response.json({ id: data.user.id, email: data.user.email, role });
+});
